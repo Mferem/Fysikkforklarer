@@ -3,7 +3,8 @@
 En liten prototype som løser fysikkoppgaver på to måter:
 
 - **Med KI** - skriv oppgaven i vanlig tekst, og få tolkning, relevante
-  lover/formler, løsning steg for steg og svar. Krever din egen, gratis
+  lover/formler, løsning steg for steg og svar. Etterpå kan du stille
+  oppfølgingsspørsmål til løsningen. Krever din egen, gratis
   API-nøkkel (se under) - ingen konto hos oss, ingen innlogging på siden.
 - **Uten KI** - en liste med 12 vanlige fysikkformler (mekanikk, E&M,
   termodynamikk, bølger/optikk, moderne fysikk) der du velger riktig type,

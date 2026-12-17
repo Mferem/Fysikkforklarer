@@ -173,6 +173,16 @@ textarea:focus{ outline:none; border-color:var(--accent); }
 .sjekk{ font-size:14px; color:var(--ink-soft); margin-top:16px; }
 .sjekk strong{ color:var(--ink); font-family:var(--font-sans); }
 
+.oppfolging{ margin-top:28px; border-top:1px solid var(--grid-line); padding-top:22px; }
+.oppfolging h4{ font-size:17px; margin:0 0 6px; font-family:var(--font-serif); }
+.oppfolging .under{ margin:0 0 14px; }
+.oppfolging textarea{ min-height:76px; background:var(--panel); }
+.samtale-sporsmal{ background:var(--panel); border:1px solid var(--grid-line); padding:12px 16px; margin:0 0 14px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.samtale-sporsmal .label{ font:600 13px var(--font-sans); color:var(--ink-soft); margin-bottom:2px; }
+.samtale-svar{ margin:0 0 24px; padding-left:18px; border-left:2px solid var(--accent); overflow-wrap:anywhere; }
+.samtale-svar p{ margin:0 0 8px; white-space:pre-wrap; }
+.samtale-svar .uttrykk{ font-family:var(--font-mono); background:var(--panel); border:1px solid var(--grid-line); padding:8px 12px; display:inline-block; margin:0 0 12px; font-size:15px; white-space:pre-wrap; }
+
 .tabs{ display:flex; flex-wrap:wrap; gap:8px; margin:0 0 24px; }
 .tab{ font:500 14px var(--font-sans); padding:7px 14px; border:1px solid var(--ink-soft); border-top:3px solid var(--ink-soft); background:transparent; color:var(--ink); cursor:pointer; transition:transform 0.12s ease, background 0.12s ease; }
 .tab:hover{ transform:translateY(-1px); }
@@ -286,6 +296,17 @@ footer{ padding:24px; text-align:center; font-size:13px; color:var(--ink-soft); 
     <div class="loadbar" id="kiLoadbar"><span></span></div>
     <div class="status-linje" id="kiStatus"></div>
     <div class="resultat" id="kiResultat" style="display:none;"></div>
+    <div class="oppfolging" id="oppfolging" hidden>
+      <h4>Oppfølgingsspørsmål</h4>
+      <p class="under">Er det noe du lurer på i løsningen? Spør så mange ganger du vil - KI-en husker oppgaven og det dere har snakket om.</p>
+      <div id="samtale" aria-live="polite"></div>
+      <textarea id="oppfolgingInput" aria-label="Oppfølgingsspørsmål" placeholder="F.eks.: Hvorfor blir akselerasjonen negativ? Eller: Hva om farten var dobbelt så stor?"></textarea>
+      <div class="knapp-rad">
+        <button type="button" class="btn" id="oppfolgingBtn">Still spørsmål</button>
+      </div>
+      <div class="loadbar" id="oppfolgingLoadbar"><span></span></div>
+      <div class="status-linje" id="oppfolgingStatus" role="status"></div>
+    </div>
   </div>
 
   <div class="kropper-overlay" id="kropperOverlay" hidden>
@@ -320,7 +341,7 @@ footer{ padding:24px; text-align:center; font-size:13px; color:var(--ink-soft); 
   </div>
 </main>
 
-<footer>Fysikkforklarer v0.09 (beta) - utviklet av Mads Fjærem. Prototype/test. KI-nøkkelen din lagres kun lokalt i denne nettleseren.</footer>
+<footer>Fysikkforklarer v0.10 (beta) - utviklet av Mads Fjærem. Prototype/test. KI-nøkkelen din lagres kun lokalt i denne nettleseren.</footer>
 
 <script>
 /* ---------- Fellesfunksjoner ---------- */
@@ -833,16 +854,20 @@ function renseJson(tekst){
   return t;
 }
 
-async function kallGemini(prompt, nokkel, bilde){
+// "samtale" er en liste med meldinger i rekkefølge: { rolle:"bruker"|"ki", tekst, bilde (valgfritt) }
+async function kallGemini(samtale, nokkel){
   const modell = "gemini-3.1-flash-lite";
   const url = "https://generativelanguage.googleapis.com/v1beta/models/" + modell + ":generateContent";
-  const parts = [{ text: prompt }];
-  if (bilde){ parts.push({ inlineData: { mimeType: bilde.mimeType, data: bilde.data } }); }
+  const contents = samtale.map(function(m){
+    const parts = [{ text: m.tekst }];
+    if (m.bilde){ parts.push({ inlineData: { mimeType: m.bilde.mimeType, data: m.bilde.data } }); }
+    return { role: m.rolle === "ki" ? "model" : "user", parts: parts };
+  });
   const resp = await fetch(url, {
     method: "POST",
     headers: { "Content-Type":"application/json", "x-goog-api-key": nokkel },
     body: JSON.stringify({
-      contents: [{ role:"user", parts: parts }],
+      contents: contents,
       generationConfig: { responseMimeType: "application/json" }
     })
   });
@@ -858,12 +883,15 @@ async function kallGemini(prompt, nokkel, bilde){
   return JSON.parse(renseJson(tekst));
 }
 
-async function kallClaude(prompt, nokkel, bilde){
+async function kallClaude(samtale, nokkel){
   const modell = "claude-haiku-4-5-20251001";
   const url = "https://api.anthropic.com/v1/messages";
-  const contentBlokker = [];
-  if (bilde){ contentBlokker.push({ type:"image", source:{ type:"base64", media_type: bilde.mimeType, data: bilde.data } }); }
-  contentBlokker.push({ type:"text", text: prompt });
+  const messages = samtale.map(function(m){
+    const blokker = [];
+    if (m.bilde){ blokker.push({ type:"image", source:{ type:"base64", media_type: m.bilde.mimeType, data: m.bilde.data } }); }
+    blokker.push({ type:"text", text: m.tekst });
+    return { role: m.rolle === "ki" ? "assistant" : "user", content: blokker };
+  });
   const resp = await fetch(url, {
     method: "POST",
     headers: {
@@ -875,7 +903,7 @@ async function kallClaude(prompt, nokkel, bilde){
     body: JSON.stringify({
       model: modell,
       max_tokens: 1500,
-      messages: [{ role:"user", content: contentBlokker }]
+      messages: messages
     })
   });
   if (!resp.ok){
@@ -886,6 +914,10 @@ async function kallClaude(prompt, nokkel, bilde){
   const blokk = (data.content || []).find(function(b){ return b.type === "text"; });
   if (!blokk) throw new Error("Fikk ikke noe brukbart svar fra Claude.");
   return JSON.parse(renseJson(blokk.text));
+}
+
+function kallKi(samtale, lagret){
+  return lagret.leverandor === "claude" ? kallClaude(samtale, lagret.nokkel) : kallGemini(samtale, lagret.nokkel);
 }
 
 function byggLosPrompt(tekst, harBilde){
@@ -932,6 +964,24 @@ function byggLosPrompt(tekst, harBilde){
     "- Returner utelukkende gyldig JSON - ingen kommentarer, ingen avsluttende komma, ingen tekst før eller etter."
   );
   return linjer.join("\n");
+}
+
+function byggOppfolgingPrompt(sporsmal){
+  return [
+    "Brukeren har et oppfølgingsspørsmål til oppgaven og løsningen over:",
+    "\"\"\"", sporsmal, "\"\"\"",
+    "",
+    "Svar KUN med ett gyldig JSON-objekt, uten kodeblokk-markører og uten tekst utenfor, med nøyaktig denne strukturen (ikke strukturen fra løsningen):",
+    "{ \"deler\": [{\"tekst\": string, \"uttrykk\": string}] }",
+    "",
+    "Regler:",
+    "- Svar på norsk bokmål, direkte på det brukeren spør om. Start med selve svaret, og ikke gjenta hele løsningen.",
+    "- Forklar med enkle ord og korte setninger, som til noen som ikke har hatt fysikk før.",
+    "- Bruk en ny del for hvert avsnitt eller regnetrinn. \"uttrykk\" er formelen eller regnestykket som hører til teksten, med enheter. Bruk tom streng hvis det ikke trengs.",
+    "- Hvis brukeren endrer tall eller forutsetninger, regn ut på nytt og vis mellomregningen.",
+    "- Hvis brukeren mener noe er feil, kontroller utregningen på nytt. Si tydelig fra og rett opp hvis løsningen var feil, men hold fast på den hvis den er riktig.",
+    "- Hvis spørsmålet ikke har med oppgaven eller fysikk å gjøre, si det kort og vennlig."
+  ].join("\n");
 }
 
 const kiProblemInput = document.getElementById("kiProblemInput");
@@ -1191,19 +1241,102 @@ kiSolveBtn.addEventListener("click", async function(){
   settKiStatus("Løser oppgaven ...", null);
   kiResultatEl.style.display = "none";
   kiResultatEl.innerHTML = "";
+  nullstillOppfolging();
 
   try{
-    const prompt = byggLosPrompt(tekst, !!valgtBilde);
-    const data = lagret.leverandor === "claude"
-      ? await kallClaude(prompt, lagret.nokkel, valgtBilde)
-      : await kallGemini(prompt, lagret.nokkel, valgtBilde);
+    const oppgave = { rolle:"bruker", tekst: byggLosPrompt(tekst, !!valgtBilde), bilde: valgtBilde };
+    const data = await kallKi([oppgave], lagret);
     settKiStatus("", null);
     tegnKiResultat(data);
+    if (data.gjenkjent_som_fysikk !== false){ startOppfolging(oppgave, data); }
   }catch(e){
     settKiStatus("Klarte ikke å løse oppgaven: " + (e && e.message ? e.message : "ukjent feil") + " Sjekk at nøkkelen er riktig og har ledig kvote.", "err");
   }finally{
     kiSolveBtn.disabled = false;
     kiLoadbar.classList.remove("active");
+  }
+});
+
+/* ---------- Oppfølgingsspørsmål til løsningen ---------- */
+const oppfolgingEl = document.getElementById("oppfolging");
+const samtaleEl = document.getElementById("samtale");
+const oppfolgingInput = document.getElementById("oppfolgingInput");
+const oppfolgingBtn = document.getElementById("oppfolgingBtn");
+const oppfolgingLoadbar = document.getElementById("oppfolgingLoadbar");
+const oppfolgingStatus = document.getElementById("oppfolgingStatus");
+const MAKS_TIDLIGERE_SPORSMAL = 10; // så mange spørsmål og svar sendes med, i tillegg til oppgaven og løsningen
+
+let oppgaveOgLosning = [];  // oppgaven (med eventuelt bilde) og løsningen - sendes alltid med
+let tidligereSporsmal = []; // spørsmål og svar etter løsningen, annenhver "bruker" og "ki"
+
+function settOppfolgingStatus(tekst, type){
+  oppfolgingStatus.textContent = tekst || "";
+  oppfolgingStatus.className = "status-linje" + (type ? (" " + type) : "");
+}
+function nullstillOppfolging(){
+  oppgaveOgLosning = [];
+  tidligereSporsmal = [];
+  samtaleEl.innerHTML = "";
+  oppfolgingInput.value = "";
+  settOppfolgingStatus("", null);
+  oppfolgingEl.hidden = true;
+}
+function startOppfolging(oppgave, losning){
+  oppgaveOgLosning = [oppgave, { rolle:"ki", tekst: JSON.stringify(losning) }];
+  oppfolgingEl.hidden = false;
+}
+function tegnSporsmalOgSvar(sporsmal, deler){
+  const spm = document.createElement("div");
+  spm.className = "samtale-sporsmal";
+  const label = document.createElement("div"); label.className = "label"; label.textContent = "Du spurte";
+  spm.appendChild(label); spm.appendChild(document.createTextNode(sporsmal));
+  samtaleEl.appendChild(spm);
+
+  const svar = document.createElement("div");
+  svar.className = "samtale-svar";
+  deler.forEach(function(d){
+    if (d.tekst){ const p = document.createElement("p"); p.textContent = formaterNotasjon(d.tekst); svar.appendChild(p); }
+    if (d.uttrykk){ const u = document.createElement("div"); u.className = "uttrykk"; u.textContent = formaterNotasjon(d.uttrykk); svar.appendChild(u); }
+  });
+  samtaleEl.appendChild(svar);
+  spm.scrollIntoView({ behavior:"smooth", block:"start" });
+}
+
+oppfolgingBtn.addEventListener("click", async function(){
+  const sporsmal = oppfolgingInput.value.trim();
+  const lagret = lesLagretNokkel();
+
+  if (!sporsmal){ settOppfolgingStatus("Skriv et spørsmål først.", "err"); return; }
+  if (!lagret.nokkel){ settOppfolgingStatus("Legg inn og lagre en API-nøkkel øverst først.", "err"); return; }
+
+  oppfolgingBtn.disabled = true;
+  oppfolgingInput.disabled = true;
+  kiSolveBtn.disabled = true; // en ny oppgave kan ikke startes mens et svar er på vei
+  oppfolgingLoadbar.classList.add("active");
+  settOppfolgingStatus("Tenker ...", null);
+
+  try{
+    const samtale = oppgaveOgLosning.concat(
+      tidligereSporsmal.slice(-2 * MAKS_TIDLIGERE_SPORSMAL),
+      [{ rolle:"bruker", tekst: byggOppfolgingPrompt(sporsmal) }]
+    );
+    const data = await kallKi(samtale, lagret);
+    const deler = (data && Array.isArray(data.deler) ? data.deler : []).filter(function(d){
+      return d && ((typeof d.tekst === "string" && d.tekst) || (typeof d.uttrykk === "string" && d.uttrykk));
+    });
+    if (!deler.length) throw new Error("Fikk ikke noe brukbart svar fra KI-en.");
+    tidligereSporsmal.push({ rolle:"bruker", tekst: sporsmal }, { rolle:"ki", tekst: JSON.stringify({ deler: deler }) });
+    oppfolgingInput.value = "";
+    settOppfolgingStatus("", null);
+    tegnSporsmalOgSvar(sporsmal, deler);
+  }catch(e){
+    // Spørsmålet blir stående i feltet, så det er lett å prøve igjen
+    settOppfolgingStatus("Klarte ikke å svare: " + (e && e.message ? e.message : "ukjent feil") + " Prøv igjen, og sjekk at nøkkelen har ledig kvote.", "err");
+  }finally{
+    oppfolgingBtn.disabled = false;
+    oppfolgingInput.disabled = false;
+    kiSolveBtn.disabled = false;
+    oppfolgingLoadbar.classList.remove("active");
   }
 });
 
